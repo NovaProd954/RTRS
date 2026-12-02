@@ -22,10 +22,11 @@ jobs:
       - if: steps.chk.outputs.have == '0'
         run: |
           pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install "numpy<2" "optimum[exporters,onnxruntime]==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2
+          pip install "numpy<2" "optimum[exporters,onnxruntime]==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2 "onnxscript<0.3"
+          python -c "import torch,onnxscript;print(torch.__version__)"
       - if: steps.chk.outputs.have == '0'
         run: |
-          python tools/export_models.py
+          python tools/run.py export python tools/export_models.py
           curl -fL -o models/ggml-tiny.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin
           test "$(stat -c%s models/ggml-tiny.en-q5_1.bin)" -gt 20000000
           ls -l models
@@ -59,11 +60,7 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           export ANDROID_NDK="$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -P 29 -o ../app/src/main/jniLibs build --release || {
-            echo "armeabi-v7a failed, falling back to arm64-v8a only"
-            rm -rf ../app/src/main/jniLibs
-            cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release
-          }
+          python ../tools/run.py cargo-ndk bash -c 'cargo ndk -t arm64-v8a -t armeabi-v7a -P 29 -o ../app/src/main/jniLibs build --release || { echo "armeabi-v7a failed, falling back to arm64-v8a only"; rm -rf ../app/src/main/jniLibs; cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release; }'
           ls -R ../app/src/main/jniLibs
       - name: bundle libc++_shared if needed
         run: |
@@ -81,7 +78,7 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           ABIS=$(ls app/src/main/jniLibs | paste -sd, -)
-          gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v1"
+          python3 tools/run.py gradle gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v1"
           cp app/build/outputs/apk/release/app-release.apk IslandSub.apk
           git archive --format=zip -o IslandSub-src.zip HEAD
       - uses: actions/upload-artifact@v4
