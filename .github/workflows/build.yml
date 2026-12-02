@@ -1,0 +1,98 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: chk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view models-v1 >/dev/null 2>&1; then echo "have=1" >> "$GITHUB_OUTPUT"; else echo "have=0" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.chk.outputs.have == '0'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - if: steps.chk.outputs.have == '0'
+        run: |
+          pip install "numpy<2" "optimum[exporters,onnxruntime]==1.23.3" "transformers==4.46.3" sentencepiece huggingface_hub onnx onnxruntime torch --extra-index-url https://download.pytorch.org/whl/cpu
+      - if: steps.chk.outputs.have == '0'
+        run: |
+          python tools/export_models.py
+          curl -fL -o models/ggml-tiny.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin
+          test "$(stat -c%s models/ggml-tiny.en-q5_1.bin)" -gt 20000000
+          ls -l models
+      - if: steps.chk.outputs.have == '0'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: models-v1
+          name: Offline models v1
+          files: models/*
+  apk:
+    needs: models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: rust core
+        working-directory: rust
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          export ANDROID_NDK="$ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -P 29 -o ../app/src/main/jniLibs build --release || {
+            echo "armeabi-v7a failed, falling back to arm64-v8a only"
+            rm -rf ../app/src/main/jniLibs
+            cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release
+          }
+          ls -R ../app/src/main/jniLibs
+      - name: bundle libc++_shared if needed
+        run: |
+          NDK="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+          for d in app/src/main/jniLibs/*; do
+            abi=$(basename "$d")
+            if [ "$abi" = "arm64-v8a" ]; then t=aarch64-linux-android; else t=arm-linux-androideabi; fi
+            if readelf -d "$d/libislandcore.so" | grep -q "libc++_shared.so"; then
+              echo "copying libc++_shared.so for $abi"
+              cp "$SYS/$t/libc++_shared.so" "$d/"
+            fi
+          done
+      - name: apk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          ABIS=$(ls app/src/main/jniLibs | paste -sd, -)
+          gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v1"
+          cp app/build/outputs/apk/release/app-release.apk IslandSub.apk
+          git archive --format=zip -o IslandSub-src.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IslandSub
+          path: |
+            IslandSub.apk
+            IslandSub-src.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: IslandSub build ${{ github.run_number }}
+          files: |
+            IslandSub.apk
+            IslandSub-src.zip
