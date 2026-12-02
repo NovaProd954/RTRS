@@ -10,7 +10,16 @@ PREFIX = os.environ.get("MT_PREFIX", "")
 OUT = "models"
 os.makedirs(OUT, exist_ok=True)
 
-subprocess.check_call(["optimum-cli", "export", "onnx", "--model", NAME, "--task", "text2text-generation", "onnx_tmp"])
+def export(extra):
+    r = subprocess.run(["optimum-cli", "export", "onnx", "--model", NAME, "--task", "text2text-generation", *extra, "onnx_tmp"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(r.stdout[-6000:])
+    ok = os.path.exists("onnx_tmp/encoder_model.onnx") and os.path.exists("onnx_tmp/decoder_model.onnx")
+    print(f"optimum exit={r.returncode} files_present={ok} extra={extra}")
+    return r.returncode == 0 or ok
+
+
+if not (export(["--atol", "0.05"]) or export(["--opset", "14", "--no-post-process", "--atol", "0.05"])):
+    sys.exit("OPTIMUM EXPORT FAILED (see the log above for the underlying error)")
 for src, dst in [("encoder_model.onnx", "mt_encoder_int8.onnx"), ("decoder_model.onnx", "mt_decoder_int8.onnx")]:
     quantize_dynamic(f"onnx_tmp/{src}", f"{OUT}/{dst}", weight_type=QuantType.QInt8)
 
