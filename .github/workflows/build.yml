@@ -21,9 +21,10 @@ jobs:
           python-version: "3.11"
       - if: steps.chk.outputs.have == '0'
         run: |
+          printf "torch==2.4.1\ntorchvision==0.19.1\nnumpy<2\n" > c.txt
           pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install "numpy<2" "optimum[exporters,onnxruntime]==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2 onnx-ir "onnxscript<0.3"
-          python -c "import torch,onnxscript;print(torch.__version__)"
+          pip install -c c.txt "optimum==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2 "numpy<2" huggingface_hub
+          python -c "import torch;print('torch',torch.__version__);assert torch.__version__.startswith('2.4.1')"
       - if: steps.chk.outputs.have == '0'
         run: |
           python tools/run.py export python tools/export_models.py
