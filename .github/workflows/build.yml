@@ -62,12 +62,12 @@ jobs:
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           export ANDROID_NDK="$ANDROID_NDK_HOME"
           LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-          CV=$(ls "$LLVM/lib/clang" | head -1)
-          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$LLVM/sysroot -I$LLVM/lib/clang/$CV/include"
-          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$LLVM/sysroot -I$LLVM/lib/clang/$CV/include -I$LLVM/sysroot/usr/include/aarch64-linux-android"
-          export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$LLVM/sysroot -I$LLVM/lib/clang/$CV/include -I$LLVM/sysroot/usr/include/arm-linux-androideabi"
+          INC=$(dirname "$(find "$LLVM/lib/clang" -name stdbool.h | head -1)" || true)
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$LLVM/sysroot -I$INC"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$LLVM/sysroot -I$INC -I$LLVM/sysroot/usr/include/aarch64-linux-android"
+          export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$LLVM/sysroot -I$INC -I$LLVM/sysroot/usr/include/arm-linux-androideabi"
           export CARGO_TERM_COLOR=never
-          echo "clang resource dir: $LLVM/lib/clang/$CV"; ls "$LLVM/lib/clang/$CV/include" | grep -c stdbool
+          echo "NDK=$ANDROID_NDK_HOME clang include: $INC"
           python ../tools/run.py cargo-ndk bash -c 'cargo ndk -t arm64-v8a -t armeabi-v7a -P 29 -o ../app/src/main/jniLibs build --release || { echo "armeabi-v7a failed, falling back to arm64-v8a only"; rm -rf ../app/src/main/jniLibs; cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release; }'
           ls -R ../app/src/main/jniLibs
       - name: bundle libc++_shared if needed
