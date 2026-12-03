@@ -87,7 +87,7 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           ABIS=$(ls app/src/main/jniLibs | paste -sd, -)
-          python3 tools/run.py gradle gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v1"
+          for i in 1 2 3; do python3 tools/run.py gradle gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v1" && break; echo "gradle attempt $i failed, retrying in 45s"; sleep 45; done; test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk IslandSub.apk
           git archive --format=zip -o IslandSub-src.zip HEAD
       - uses: actions/upload-artifact@v4
