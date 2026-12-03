@@ -59,7 +59,7 @@ pub extern "system" fn Java_app_dynisland_Native_nativePush(
     }
     let eng = unsafe { &*(h as *const Engine) };
     let mut b = vec![0i16; n as usize];
-    if env.get_array_region(&pcm, 0, &mut b).is_err() {
+    if env.get_short_array_region(&pcm, 0, &mut b).is_err() {
         return;
     }
     let ch = ch.max(1) as usize;
