@@ -22,7 +22,7 @@ jobs:
       - if: steps.chk.outputs.have == '0'
         run: |
           pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install "numpy<2" "optimum[exporters,onnxruntime]==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2 "onnxscript<0.3"
+          pip install "numpy<2" "optimum[exporters,onnxruntime]==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2 onnx-ir "onnxscript<0.3"
           python -c "import torch,onnxscript;print(torch.__version__)"
       - if: steps.chk.outputs.have == '0'
         run: |
