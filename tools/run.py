@@ -10,7 +10,7 @@ for l in p.stdout:
 rc = p.wait()
 if rc:
     full = re.sub(r"\x1b\[[0-9;]*m", "", "".join(buf))
-    hits = [l for l in full.splitlines() if re.search(r"error|fatal|panicked|cannot|could not|failed", l, re.I)]
+    hits = [l for l in full.splitlines() if re.search(r"warning: whisper|whisper-rs-sys|stdbool|unknown type|clang|fatal|panicked|could not|error: failed|error\\[E0(?!609)", l, re.I)]
     head = "\n".join(hits[:25])[:3500].replace("%", "%25").replace("\n", "%0A")
     print(f"::error title={t} first errors::{head}")
     tail = full[-3500:]
