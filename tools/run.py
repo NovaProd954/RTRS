@@ -10,10 +10,9 @@ for l in p.stdout:
 rc = p.wait()
 if rc:
     full = re.sub(r"\x1b\[[0-9;]*m", "", "".join(buf))
-    hits = [l for l in full.splitlines() if re.search(r"warning: whisper|whisper-rs-sys|stdbool|unknown type|clang|fatal|panicked|could not|error: failed|error\\[E0(?!609)", l, re.I)]
-    head = "\n".join(hits[:25])[:3500].replace("%", "%25").replace("\n", "%0A")
-    print(f"::error title={t} first errors::{head}")
-    tail = full[-3500:]
-    esc = tail.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-    print(f"::error title={t} failed (exit {rc})::{esc}")
+    pat = re.compile(r"warning: whisper|whisper-rs-sys|stdbool|unknown type|clang|fatal|panicked|could not|error: failed|error\[E0(?!609)", re.I)
+    hits = [l for l in full.splitlines() if pat.search(l)]
+    enc = lambda s: s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::error title={t} first errors::{enc(chr(10).join(hits[:25])[:3500])}")
+    print(f"::error title={t} failed (exit {rc})::{enc(full[-3000:])}")
 sys.exit(rc)
