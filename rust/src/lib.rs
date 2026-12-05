@@ -1,8 +1,10 @@
 mod engine;
+mod fbank;
 mod mt;
 mod resample;
 mod ring;
 mod stt;
+mod tr;
 
 use engine::{Cfg, Engine};
 use jni::objects::{JClass, JObject, JShortArray, JString};
@@ -27,7 +29,7 @@ pub extern "system" fn Java_app_dynisland_Native_nativeInit(
     l: JObject,
 ) -> jlong {
     let cfg = Cfg {
-        whisper: s(&mut env, &w),
+        stt: s(&mut env, &w),
         enc: s(&mut env, &e),
         dec: s(&mut env, &d),
         vocab: s(&mut env, &v),

@@ -2,12 +2,20 @@ package app.dynisland
 
 import android.animation.LayoutTransition
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -20,6 +28,43 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+private const val LIVE = 0
+private const val DONE = 1
+private const val AGED = 2
+private const val NONE = Int.MAX_VALUE
+private const val SOFT = 0xFFD1D1D6.toInt()
+private const val WHITE = 0xFFFFFFFF.toInt()
+private const val GRAY = 0xFF8E8E93.toInt()
+private const val PILL = 0x33FFFFFF
+private const val TINT = 0x1AFFFFFF
+private const val HOT_MS = 1100L
+private const val AGE_MS = 1800L
+private const val FADE_MS = 700L
+private const val AGED_ALPHA = 0.45f
+
+private class Pill(private val bold: Typeface, private val pad: Float, private val rad: Float) : ReplacementSpan() {
+    override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        val p = Paint(paint)
+        p.typeface = bold
+        return (p.measureText(text, start, end) + pad * 2).toInt()
+    }
+
+    override fun draw(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+        val oc = paint.color
+        val ot = paint.typeface
+        paint.typeface = bold
+        val w = paint.measureText(text, start, end)
+        val m = paint.fontMetrics
+        paint.color = PILL
+        c.drawRoundRect(RectF(x, y + m.ascent, x + w + pad * 2, y + m.descent), rad, rad, paint)
+        paint.color = WHITE
+        c.drawText(text, start, end, x + pad, y.toFloat(), paint)
+        paint.color = oc
+        paint.typeface = ot
+    }
+}
+
 class Island(private val ctx: Context, private val cb: Callbacks) {
     interface Callbacks {
         fun onPause(p: Boolean)
@@ -28,8 +73,9 @@ class Island(private val ctx: Context, private val cb: Callbacks) {
     }
 
     private class Entry(
-        var en: String, var fil: String, var live: Boolean, var t: Long,
-        val v: LinearLayout, val tf: TextView, val te: TextView, var fading: Boolean = false
+        val id: Long, var en: String, var fil: String, var live: Boolean, var t: Long,
+        val v: LinearLayout, val tf: TextView, val te: TextView, var fading: Boolean = false,
+        var state: Int = LIVE, var hotEn: Int = NONE, var hotFil: Int = NONE, var tEn: Long = 0L, var tFil: Long = 0L
     )
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -39,6 +85,7 @@ class Island(private val ctx: Context, private val cb: Callbacks) {
     private val sw = ctx.resources.displayMetrics.widthPixels
     private val sh = ctx.resources.displayMetrics.heightPixels
     private val sans = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private fun dp(v: Int) = (v * d).toInt()
 
@@ -241,7 +288,7 @@ class Island(private val ctx: Context, private val cb: Callbacks) {
         idle.text = s
     }
 
-    private fun newEntry(): Entry {
+    private fun newEntry(id: Long): Entry {
         val tf = TextView(ctx).apply { setTextColor(Color.WHITE); typeface = sans }
         val te = TextView(ctx).apply { setTextColor(Color.WHITE); typeface = sans }
         val v = LinearLayout(ctx).apply {
@@ -250,43 +297,120 @@ class Island(private val ctx: Context, private val cb: Callbacks) {
             addView(tf)
             addView(te)
         }
-        return Entry("", "", true, System.currentTimeMillis(), v, tf, te)
+        return Entry(id, "", "", true, System.currentTimeMillis(), v, tf, te)
+    }
+
+    private fun words(s: String) = s.split(' ').filter { it.isNotEmpty() }
+
+    private fun styled(t: String, hot: Int, e: Entry, fil: Boolean): CharSequence {
+        if (t.isEmpty()) return t
+        val sb = SpannableStringBuilder(t)
+        val base = when (e.state) {
+            AGED -> GRAY
+            DONE -> WHITE
+            else -> SOFT
+        }
+        sb.setSpan(ForegroundColorSpan(base), 0, t.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (e.state == LIVE && hot != NONE) {
+            var i = 0
+            var wi = 0
+            while (i < t.length) {
+                if (t[i] == ' ') {
+                    i++
+                    continue
+                }
+                var j = i
+                while (j < t.length && t[j] != ' ') j++
+                if (wi >= hot) {
+                    if (fil) {
+                        sb.setSpan(ForegroundColorSpan(WHITE), i, j, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        sb.setSpan(BackgroundColorSpan(TINT), i, j, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    } else {
+                        sb.setSpan(Pill(bold, dp(3).toFloat(), dp(6).toFloat()), i, j, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                wi++
+                i = j
+            }
+        }
+        return sb
     }
 
     private fun render(e: Entry) {
-        e.tf.text = if (mode == 1 && e.fil.isBlank()) "…" else e.fil
-        e.te.text = e.en
+        e.tf.text = if (e.fil.isBlank()) (if (mode == 1) "…" else "") else styled(e.fil, e.hotFil, e, true)
+        e.te.text = styled(e.en, e.hotEn, e, false)
         e.tf.visibility = if (mode == 2 || (mode == 0 && e.fil.isBlank())) View.GONE else View.VISIBLE
         e.te.visibility = if (mode == 1) View.GONE else View.VISIBLE
         e.tf.textSize = if (mode == 1) 17f else 16f
         e.te.textSize = if (mode == 2) 17f else 12.5f
-        e.te.alpha = if (mode == 0) 0.7f else 1f
+        e.te.alpha = if (mode == 0 && e.state != LIVE) 0.8f else 1f
     }
 
-    fun onSub(en: String, fil: String, fin: Boolean) {
-        var e = entries.lastOrNull()?.takeIf { it.live }
+    private fun age(e: Entry) {
+        if (e.state == AGED || e.fading) return
+        e.state = AGED
+        e.live = false
+        e.hotEn = NONE
+        e.hotFil = NONE
+        render(e)
+        e.v.animate().cancel()
+        e.v.animate().alpha(AGED_ALPHA).setDuration(350).start()
+    }
+
+    fun onSub(en: String, fil: String, fin: Boolean, id: Long) {
+        val now = System.currentTimeMillis()
+        var e = entries.lastOrNull { it.id == id }
         if (e == null) {
             if (en.isBlank()) return
-            e = newEntry()
+            e = newEntry(id)
+            entries.forEach { age(it) }
             entries.add(e)
             col.addView(e.v)
             if (entries.size > 3) {
                 val o = entries.removeAt(0)
+                o.v.animate().cancel()
                 col.removeView(o.v)
             }
         }
-        if (e.fading) {
-            e.fading = false
-            e.v.animate().cancel()
-            e.v.alpha = 1f
-        }
+        val last = e === entries.last()
         if (en.isNotBlank()) {
+            val ow = words(e.en)
+            val nw = words(en)
+            var p = 0
+            while (p < ow.size && p < nw.size && ow[p] == nw[p]) p++
+            if (p < nw.size) {
+                e.hotEn = max(p, nw.size - 4)
+                e.tEn = now
+            }
+            val of = words(e.fil)
+            val nf = words(fil)
+            var q = 0
+            while (q < of.size && q < nf.size && of[q] == nf[q]) q++
+            if (q < nf.size) {
+                e.hotFil = max(q, nf.size - 4)
+                e.tFil = now
+            }
             e.en = en
             e.fil = fil
-            render(e)
         }
-        e.t = System.currentTimeMillis()
-        if (fin) e.live = false
+        if (last) {
+            e.t = now
+            if (e.fading || e.state == AGED) {
+                e.fading = false
+                e.state = LIVE
+                e.v.animate().cancel()
+                e.v.animate().alpha(1f).setDuration(150).start()
+            }
+            if (fin) {
+                e.live = false
+                e.state = DONE
+                e.hotEn = NONE
+                e.hotFil = NONE
+            }
+        } else if (fin) {
+            e.live = false
+        }
+        render(e)
         idle.visibility = View.GONE
         if (!ticking) {
             ticking = true
@@ -299,13 +423,31 @@ class Island(private val ctx: Context, private val cb: Callbacks) {
             val now = System.currentTimeMillis()
             val hold = sp.getInt("hold", 5000)
             for (e in entries.toList()) {
-                if (!e.fading && now - e.t > hold + (if (e.live) 10000 else 0)) {
+                if (e.fading) continue
+                val limit = hold + (if (e.live) 10000 else 0)
+                val a = now - e.t
+                if (a > limit) {
                     e.fading = true
-                    e.v.animate().alpha(0f).setDuration(700).withEndAction {
+                    e.state = AGED
+                    e.v.animate().cancel()
+                    e.v.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
                         entries.remove(e)
                         col.removeView(e.v)
                         if (entries.isEmpty()) idle.visibility = View.VISIBLE
                     }.start()
+                } else if (e.state != AGED && a > limit - AGE_MS) {
+                    age(e)
+                } else if (e.state == LIVE) {
+                    var ch = false
+                    if (e.hotEn != NONE && now - e.tEn > HOT_MS) {
+                        e.hotEn = NONE
+                        ch = true
+                    }
+                    if (e.hotFil != NONE && now - e.tFil > HOT_MS) {
+                        e.hotFil = NONE
+                        ch = true
+                    }
+                    if (ch) render(e)
                 }
             }
             if (entries.isNotEmpty()) h.postDelayed(this, 250) else ticking = false

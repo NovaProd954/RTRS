@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object ModelStore {
-    val files = listOf("ggml-tiny.en-q5_1.bin", "mt_encoder_int8.onnx", "mt_decoder_int8.onnx", "mt_vocab.json")
+    val files = listOf("stt_encoder.onnx", "stt_decoder.onnx", "stt_joiner.onnx", "stt_tokens.txt", "mt_encoder_int8.onnx", "mt_decoder_int8.onnx", "mt_vocab.json")
 
     private fun dirs(c: Context) = listOfNotNull(c.getExternalFilesDir("models"), File(c.filesDir, "models"))
 
@@ -17,7 +17,7 @@ object ModelStore {
     fun download(c: Context, base: String, onP: (Int) -> Unit, onD: (String?) -> Unit) {
         Thread {
             try {
-                if (base.isBlank()) throw IllegalStateException("No model URL. Copy the 4 model files into Android/data/app.dynisland/files/models/")
+                if (base.isBlank()) throw IllegalStateException("No model URL. Copy the 8 model files into Android/data/app.dynisland/files/models/")
                 val d = File(c.filesDir, "models").apply { mkdirs() }
                 files.forEachIndexed { i, n ->
                     val f = File(d, n)
@@ -48,6 +48,7 @@ object ModelStore {
                     }
                     if (!tmp.renameTo(f)) throw IllegalStateException("rename failed for $n")
                 }
+                File(d, "ggml-tiny.en-q5_1.bin").delete()
                 onD(null)
             } catch (e: Exception) {
                 onD(e.message ?: "download failed")

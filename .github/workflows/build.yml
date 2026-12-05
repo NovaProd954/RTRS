@@ -14,29 +14,57 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view models-v1 >/dev/null 2>&1; then echo "have=1" >> "$GITHUB_OUTPUT"; else echo "have=0" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.chk.outputs.have == '0'
+          if gh release view models-v2 >/dev/null 2>&1; then echo "have=1" >> "$GITHUB_OUTPUT"; else echo "have=0" >> "$GITHUB_OUTPUT"; fi
+      - id: mt
+        if: steps.chk.outputs.have == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models
+          gh release download models-v1 -p 'mt_*' -D models >/dev/null 2>&1 || true
+          if [ -s models/mt_encoder_int8.onnx ] && [ -s models/mt_decoder_int8.onnx ] && [ -s models/mt_vocab.json ]; then echo "reuse=1" >> "$GITHUB_OUTPUT"; else rm -rf models; echo "reuse=0" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.chk.outputs.have == '0' && steps.mt.outputs.reuse == '0'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - if: steps.chk.outputs.have == '0'
+      - if: steps.chk.outputs.have == '0' && steps.mt.outputs.reuse == '0'
         run: |
           printf "torch==2.4.1\ntorchvision==0.19.1\nnumpy<2\n" > c.txt
           pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
           pip install -c c.txt "optimum==1.23.3" "transformers==4.46.3" sentencepiece onnx==1.16.2 onnxruntime==1.19.2 "numpy<2" huggingface_hub
           python -c "import torch;print('torch',torch.__version__);assert torch.__version__.startswith('2.4.1')"
-      - if: steps.chk.outputs.have == '0'
+      - if: steps.chk.outputs.have == '0' && steps.mt.outputs.reuse == '0'
         run: |
           python tools/run.py export python tools/export_models.py
-          curl -fL -o models/ggml-tiny.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin
-          test "$(stat -c%s models/ggml-tiny.en-q5_1.bin)" -gt 20000000
+      - if: steps.chk.outputs.have == '0'
+        run: |
+          set -e
+          mkdir -p models
+          M=sherpa-onnx-streaming-zipformer-en-2023-06-26
+          curl -fL --retry 4 --retry-delay 5 -o stt.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
+          tar xjf stt.tar.bz2
+          X=epoch-99-avg-1-chunk-16-left-128.int8.onnx
+          cp "$M/encoder-$X" models/stt_encoder.onnx
+          cp "$M/decoder-$X" models/stt_decoder.onnx
+          cp "$M/joiner-$X" models/stt_joiner.onnx
+          cp "$M/tokens.txt" models/stt_tokens.txt
+          test "$(stat -c%s models/stt_encoder.onnx)" -gt 50000000
+          test -s models/stt_decoder.onnx && test -s models/stt_joiner.onnx && test -s models/stt_tokens.txt
+          test -s models/mt_encoder_int8.onnx && test -s models/mt_decoder_int8.onnx && test -s models/mt_vocab.json
           ls -l models
       - if: steps.chk.outputs.have == '0'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: models-v1
-          name: Offline models v1
-          files: models/*
+          tag_name: models-v2
+          name: Offline models v2
+          files: |
+            models/stt_encoder.onnx
+            models/stt_decoder.onnx
+            models/stt_joiner.onnx
+            models/stt_tokens.txt
+            models/mt_encoder_int8.onnx
+            models/mt_decoder_int8.onnx
+            models/mt_vocab.json
   apk:
     needs: models
     runs-on: ubuntu-latest
@@ -61,14 +89,8 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           export ANDROID_NDK="$ANDROID_NDK_HOME"
-          LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-          INC=$(dirname "$(find "$LLVM/lib/clang" -name stdbool.h | head -1)" || true)
-          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$LLVM/sysroot -I$INC"
-          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$LLVM/sysroot -I$INC -I$LLVM/sysroot/usr/include/aarch64-linux-android"
-          export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$LLVM/sysroot -I$INC -I$LLVM/sysroot/usr/include/arm-linux-androideabi"
           export CARGO_TERM_COLOR=never
-          export WHISPER_DONT_GENERATE_BINDINGS=1
-          echo "NDK=$ANDROID_NDK_HOME clang include: $INC"
+          echo "NDK=$ANDROID_NDK_HOME"
           python ../tools/run.py cargo-ndk bash -c 'cargo ndk -t arm64-v8a -t armeabi-v7a -P 29 -o ../app/src/main/jniLibs build --release || { echo "armeabi-v7a failed, falling back to arm64-v8a only"; rm -rf ../app/src/main/jniLibs; cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release; }'
           ls -R ../app/src/main/jniLibs
       - name: bundle libc++_shared if needed
@@ -87,7 +109,7 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           ABIS=$(ls app/src/main/jniLibs | paste -sd, -)
-          for i in 1 2 3; do python3 tools/run.py gradle gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v1" && break; echo "gradle attempt $i failed, retrying in 45s"; sleep 45; done; test -f app/build/outputs/apk/release/app-release.apk
+          for i in 1 2 3; do python3 tools/run.py gradle gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v2" && break; echo "gradle attempt $i failed, retrying in 45s"; sleep 45; done; test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk IslandSub.apk
           git archive --format=zip -o IslandSub-src.zip HEAD
       - uses: actions/upload-artifact@v4

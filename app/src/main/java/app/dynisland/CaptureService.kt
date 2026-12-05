@@ -100,7 +100,7 @@ class CaptureService : Service(), SubListener {
         }
         val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         h = Native.nativeInit(
-            File(md, "ggml-tiny.en-q5_1.bin").path, File(md, "mt_encoder_int8.onnx").path,
+            md.path, File(md, "mt_encoder_int8.onnx").path,
             File(md, "mt_decoder_int8.onnx").path, File(md, "mt_vocab.json").path, r.sampleRate, cores, this
         )
         Native.nativeSetTranslate(h, getSharedPreferences("s", 0).getInt("mode", 0) != 2)
@@ -134,8 +134,8 @@ class CaptureService : Service(), SubListener {
         return START_NOT_STICKY
     }
 
-    override fun onSubtitle(en: String, fil: String, fin: Boolean) {
-        main.post { island?.onSub(en, fil, fin) }
+    override fun onSubtitle(en: String, fil: String, fin: Boolean, id: Long) {
+        main.post { island?.onSub(en, fil, fin, id) }
     }
 
     override fun onStatus(s: String) {

@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
         row(col, "Internal audio capture", "Microphone-permission gate for capturing playback audio. The screen-capture consent prompt appears when you press Start. Apps that mark audio as DRM-protected block capture at OS level.").also { miS = it.first; miB = it.second }
         row(col, "Unrestricted battery usage", "Stops Android from throttling or killing the engine.").also { baS = it.first; baB = it.second }
         row(col, "Notifications", "Shows the foreground-service notification (Android 13+).").also { noS = it.first; noB = it.second }
-        row(col, "Offline models", "Whisper tiny.en + en→tl translator, downloaded once on first launch.").also { mdS = it.first; mdB = it.second }
+        row(col, "Offline models", "Streaming Zipformer speech model + en→tl translator, downloaded once on first launch.").also { mdS = it.first; mdB = it.second }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         col.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         val holdT = tv("", 14f, Color.WHITE)
