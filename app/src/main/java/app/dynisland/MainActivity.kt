@@ -40,6 +40,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var bar: ProgressBar
     private lateinit var startB: Button
     private var dl = false
+    private lateinit var lgS: TextView
+    private lateinit var lgB: Button
 
     private val micReq = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) appSettings()
@@ -114,7 +116,8 @@ class MainActivity : ComponentActivity() {
         row(col, "Internal audio capture", "Microphone-permission gate for capturing playback audio. The screen-capture consent prompt appears when you press Start. Apps that mark audio as DRM-protected block capture at OS level.").also { miS = it.first; miB = it.second }
         row(col, "Unrestricted battery usage", "Stops Android from throttling or killing the engine.").also { baS = it.first; baB = it.second }
         row(col, "Notifications", "Shows the foreground-service notification (Android 13+).").also { noS = it.first; noB = it.second }
-        row(col, "Offline models", "Streaming Zipformer speech model + en→tl translator, downloaded once on first launch.").also { mdS = it.first; mdB = it.second }
+        row(col, "Audio Language", "Language spoken in the audio. EN uses Moonshine Medium Streaming (245M) with en→tl translation; FIL uses Moonshine Tagalog Tiny Streaming (34M) and shows Tagalog directly. Applies on next Start.").also { lgS = it.first; lgB = it.second }
+        row(col, "Offline models", "Moonshine speech model for the selected language (+ en→tl translator for EN), downloaded once on first use.").also { mdS = it.first; mdB = it.second }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         col.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         val holdT = tv("", 14f, Color.WHITE)
@@ -149,6 +152,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         noB.setOnClickListener { if (Build.VERSION.SDK_INT >= 33) notReq.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        lgB.setOnClickListener {
+            if (!dl) {
+                sp.edit().putBoolean("tl", !Stt.isTl(this)).apply()
+                refresh()
+            }
+        }
         mdB.setOnClickListener { startDownload() }
         startB.setOnClickListener { projReq.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
         stopB.setOnClickListener { startService(Intent(this, CaptureService::class.java).setAction("STOP")) }
@@ -165,7 +174,7 @@ class MainActivity : ComponentActivity() {
         dl = true
         mdB.isEnabled = false
         mdS.text = "Downloading…"
-        ModelStore.download(this, BuildConfig.MODEL_BASE, { p -> h.post { bar.progress = p } }) { err ->
+        ModelStore.download(this, BuildConfig.MODEL_BASE, Stt.isTl(this), { p -> h.post { bar.progress = p } }) { err ->
             h.post {
                 dl = false
                 mdB.isEnabled = true
@@ -181,13 +190,20 @@ class MainActivity : ComponentActivity() {
         mark(miS, miB, mic)
         mark(baS, baB, getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
         mark(noS, noB, Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-        val md = ModelStore.ready(this)
+        val tl = Stt.isTl(this)
+        lgS.text = if (tl) "Audio Language: FIL (Tiny)" else "Audio Language: EN (Medium)"
+        lgS.setTextColor(0xFF30D158.toInt())
+        lgB.text = if (tl) "Switch to EN (Medium)" else "Switch to FIL (Tiny)"
+        lgB.isEnabled = !dl
+        val md = ModelStore.ready(this, tl)
         if (md) {
             mark(mdS, mdB, true)
             bar.progress = 100
         } else if (!dl) {
             mdS.text = if (mdS.text.startsWith("Failed")) mdS.text else "Not downloaded"
             mdS.setTextColor(0xFFFF9F0A.toInt())
+            mdB.visibility = android.view.View.VISIBLE
+            bar.progress = 0
             startDownload()
         }
         startB.isEnabled = Settings.canDrawOverlays(this) && mic && md

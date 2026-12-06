@@ -39,17 +39,6 @@ jobs:
       - if: steps.chk.outputs.have == '0'
         run: |
           set -e
-          mkdir -p models
-          M=sherpa-onnx-streaming-zipformer-en-2023-06-26
-          curl -fL --retry 4 --retry-delay 5 -o stt.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
-          tar xjf stt.tar.bz2
-          X=epoch-99-avg-1-chunk-16-left-128.int8.onnx
-          cp "$M/encoder-$X" models/stt_encoder.onnx
-          cp "$M/decoder-$X" models/stt_decoder.onnx
-          cp "$M/joiner-$X" models/stt_joiner.onnx
-          cp "$M/tokens.txt" models/stt_tokens.txt
-          test "$(stat -c%s models/stt_encoder.onnx)" -gt 50000000
-          test -s models/stt_decoder.onnx && test -s models/stt_joiner.onnx && test -s models/stt_tokens.txt
           test -s models/mt_encoder_int8.onnx && test -s models/mt_decoder_int8.onnx && test -s models/mt_vocab.json
           ls -l models
       - if: steps.chk.outputs.have == '0'
@@ -58,10 +47,6 @@ jobs:
           tag_name: models-v2
           name: Offline models v2
           files: |
-            models/stt_encoder.onnx
-            models/stt_decoder.onnx
-            models/stt_joiner.onnx
-            models/stt_tokens.txt
             models/mt_encoder_int8.onnx
             models/mt_decoder_int8.onnx
             models/mt_vocab.json
@@ -74,6 +59,31 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: moonshine API gate
+        run: |
+          set -e
+          B=https://repo1.maven.org/maven2/ai/moonshine/moonshine-voice/0.1.6/moonshine-voice-0.1.6.aar
+          M=https://maven-central.storage-download.googleapis.com/maven2/ai/moonshine/moonshine-voice/0.1.6/moonshine-voice-0.1.6.aar
+          curl -fL --retry 4 --retry-delay 5 -o ms.aar "$B" || curl -fL --retry 4 --retry-delay 5 -o ms.aar "$M"
+          mkdir ms && unzip -q ms.aar -d ms
+          echo "--- moonshine aar native libs"; unzip -l ms.aar | grep -E "\.so$" || true
+          V=ms/classes.jar
+          need() { javap -cp "$V" -public "$1" | grep -qF "$2" || { echo "::error title=moonshine API::missing $1: $2"; javap -cp "$V" -public "$1"; exit 1; }; }
+          need ai.moonshine.voice.Transcriber "void loadFromFiles(java.lang.String, int)"
+          need ai.moonshine.voice.Transcriber "void addAudio(float[], int)"
+          need ai.moonshine.voice.Transcriber "void addListener(java.util.function.Consumer<ai.moonshine.voice.TranscriptEvent>)"
+          need ai.moonshine.voice.Transcriber "void start()"
+          need ai.moonshine.voice.Transcriber "void stop()"
+          need ai.moonshine.voice.Transcriber "void close()"
+          need ai.moonshine.voice.ModelSpec "stt(java.lang.String, java.lang.Integer, boolean)"
+          need ai.moonshine.voice.ModelCache "directoryFor(android.content.Context, ai.moonshine.voice.ModelSpec, java.io.File)"
+          need ai.moonshine.voice.AssetDownloader "isModelPresent(java.io.File, ai.moonshine.voice.ModelSpec)"
+          need ai.moonshine.voice.AssetDownloader "ensureModelPresent(java.io.File, ai.moonshine.voice.ModelSpec, ai.moonshine.voice.AssetDownloader$ProgressListener)"
+          need ai.moonshine.voice.JNI "MOONSHINE_MODEL_ARCH_MEDIUM_STREAMING"
+          need ai.moonshine.voice.JNI "MOONSHINE_MODEL_ARCH_TINY_STREAMING"
+          javap -cp "$V" -public 'ai.moonshine.voice.TranscriptEvent$LineCompleted' | grep -q "TranscriptLine line"
+          javap -cp "$V" -public ai.moonshine.voice.TranscriptLine | grep -q "long id"
+          echo "moonshine API ok"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
@@ -105,6 +115,22 @@ jobs:
               cp "$SYS/$t/libc++_shared.so" "$d/"
             fi
           done
+      - name: isolated ORT for translator (renamed, no libonnxruntime.so clash)
+        run: |
+          set -e
+          sudo apt-get install -y -qq patchelf
+          B=https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar
+          M=https://maven-central.storage-download.googleapis.com/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar
+          curl -fL --retry 4 --retry-delay 5 -o ort.aar "$B" || curl -fL --retry 4 --retry-delay 5 -o ort.aar "$M"
+          mkdir ort && unzip -q ort.aar -d ort
+          for d in app/src/main/jniLibs/*; do
+            abi=$(basename "$d")
+            cp "ort/jni/$abi/libonnxruntime.so" "$d/libonnxruntime_mt.so"
+            patchelf --set-soname libonnxruntime_mt.so "$d/libonnxruntime_mt.so"
+            readelf -d "$d/libonnxruntime_mt.so" | grep -E "SONAME|NEEDED"
+            readelf -d "$d/libonnxruntime_mt.so" | grep -q "Library soname: \[libonnxruntime_mt.so\]"
+          done
+          ls -lR app/src/main/jniLibs
       - name: apk
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
@@ -112,6 +138,20 @@ jobs:
           for i in 1 2 3; do python3 tools/run.py gradle gradle assembleRelease --no-daemon -Pabis="$ABIS" -PmodelBase="https://github.com/${{ github.repository }}/releases/download/models-v2" && break; echo "gradle attempt $i failed, retrying in 45s"; sleep 45; done; test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk IslandSub.apk
           git archive --format=zip -o IslandSub-src.zip HEAD
+      - name: verify single libonnxruntime.so per ABI
+        run: |
+          set -e
+          mkdir chk && unzip -q IslandSub.apk 'lib/*' -d chk
+          for d in chk/lib/*; do
+            abi=$(basename "$d"); echo "== $abi"; ls -l "$d"
+            n=$(ls "$d" | grep -c '^libonnxruntime\.so$' || true)
+            test "$n" -le 1 || { echo "::error::duplicate libonnxruntime.so in $abi"; exit 1; }
+            test -f "$d/libonnxruntime_mt.so" || { echo "::error::missing libonnxruntime_mt.so in $abi"; exit 1; }
+            test -f "$d/libmoonshine-jni.so" || { echo "::error::missing libmoonshine-jni.so in $abi"; exit 1; }
+            readelf -d "$d/libmoonshine-jni.so" | grep NEEDED
+            if readelf -d "$d/libmoonshine-jni.so" | grep -q "libonnxruntime_mt"; then echo "::error::moonshine bound to translator ORT"; exit 1; fi
+            if [ "$n" = 1 ]; then readelf -d "$d/libonnxruntime.so" | grep -q "SONAME" && readelf -d "$d/libonnxruntime.so" | grep SONAME; fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: IslandSub

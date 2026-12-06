@@ -7,13 +7,12 @@ interface SubListener {
 
 object Native {
     init {
-        System.loadLibrary("onnxruntime")
+        System.loadLibrary("onnxruntime_mt")
         System.loadLibrary("islandcore")
     }
 
-    @JvmStatic external fun nativeInit(stt: String, enc: String, dec: String, vocab: String, rate: Int, threads: Int, l: SubListener): Long
-    @JvmStatic external fun nativePush(h: Long, pcm: ShortArray, n: Int, ch: Int)
-    @JvmStatic external fun nativeSetPaused(h: Long, p: Boolean)
+    @JvmStatic external fun nativeInit(enc: String, dec: String, vocab: String, threads: Int, l: SubListener): Long
+    @JvmStatic external fun nativeText(h: Long, uid: Long, text: String, fin: Boolean)
     @JvmStatic external fun nativeSetTranslate(h: Long, t: Boolean)
     @JvmStatic external fun nativeStop(h: Long)
 }

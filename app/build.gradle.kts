@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "app.dynisland"
-    compileSdk = 34
+    compileSdk = 35
     defaultConfig {
         applicationId = "app.dynisland"
         minSdk = 29
@@ -21,7 +21,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging { jniLibs { useLegacyPackaging = true; pickFirsts += "**/libc++_shared.so" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -31,5 +31,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    implementation("ai.moonshine:moonshine-voice:0.1.6")
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

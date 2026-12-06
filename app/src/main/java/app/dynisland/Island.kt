@@ -336,11 +336,13 @@ class Island(private val ctx: Context, private val cb: Callbacks) {
         return sb
     }
 
+    var direct = false
+
     private fun render(e: Entry) {
         e.tf.text = if (e.fil.isBlank()) (if (mode == 1) "…" else "") else styled(e.fil, e.hotFil, e, true)
         e.te.text = styled(e.en, e.hotEn, e, false)
         e.tf.visibility = if (mode == 2 || (mode == 0 && e.fil.isBlank())) View.GONE else View.VISIBLE
-        e.te.visibility = if (mode == 1) View.GONE else View.VISIBLE
+        e.te.visibility = if (mode == 1 || (direct && mode == 0)) View.GONE else View.VISIBLE
         e.tf.textSize = if (mode == 1) 17f else 16f
         e.te.textSize = if (mode == 2) 17f else 12.5f
         e.te.alpha = if (mode == 0 && e.state != LIVE) 0.8f else 1f

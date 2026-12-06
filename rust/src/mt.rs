@@ -7,6 +7,15 @@ fn e<E: std::fmt::Display>(x: E) -> anyhow::Error {
     anyhow::anyhow!("{x}")
 }
 
+pub fn init_ort() {
+    static O: std::sync::Once = std::sync::Once::new();
+    O.call_once(|| {
+        if std::env::var_os("ORT_DYLIB_PATH").is_none() {
+            std::env::set_var("ORT_DYLIB_PATH", "libonnxruntime_mt.so");
+        }
+    });
+}
+
 #[derive(Deserialize)]
 struct Vocab {
     pieces: Vec<String>,
@@ -29,7 +38,7 @@ pub struct Mt {
 
 impl Mt {
     pub fn new(enc: &str, dec: &str, vocab: &str, threads: usize) -> anyhow::Result<Self> {
-        crate::stt::init_ort();
+        init_ort();
         let v: Vocab = serde_json::from_str(&std::fs::read_to_string(vocab)?)?;
         let mk = |p: &str| -> anyhow::Result<Session> {
             Session::builder()

@@ -17,7 +17,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import ai.moonshine.voice.Transcriber
+import ai.moonshine.voice.TranscriptEvent
+import ai.moonshine.voice.TranscriptLine
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class CaptureService : Service(), SubListener {
     private val main = Handler(Looper.getMainLooper())
@@ -28,6 +33,11 @@ class CaptureService : Service(), SubListener {
     private var pcb: MediaProjection.Callback? = null
     @Volatile private var h = 0L
     @Volatile private var live = false
+    @Volatile private var paused = false
+    private var worker: Thread? = null
+    @Volatile private var gen = 0
+    private var tl = false
+    private val q = LinkedBlockingQueue<FloatArray>()
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -39,12 +49,14 @@ class CaptureService : Service(), SubListener {
         val code = i?.getIntExtra("code", 0) ?: 0
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) i?.getParcelableExtra("data", Intent::class.java)
         else @Suppress("DEPRECATION") i?.getParcelableExtra("data")
-        val md = ModelStore.dir(this)
-        if (data == null || md == null) {
+        val lang = Stt.isTl(this)
+        if (data == null || !ModelStore.ready(this, lang)) {
             stopSelf()
             return START_NOT_STICKY
         }
         teardown()
+        tl = lang
+        paused = false
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("cap", "Live subtitles", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 1, Intent(this, CaptureService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
@@ -85,26 +97,35 @@ class CaptureService : Service(), SubListener {
         }
         rec = r
         island = Island(this, object : Island.Callbacks {
-            override fun onPause(p: Boolean) = Native.nativeSetPaused(h, p)
+            override fun onPause(p: Boolean) {
+                paused = p
+            }
             override fun onMode(m: Int) = Native.nativeSetTranslate(h, m != 2)
             override fun onClose() {
                 stopSelf()
             }
         }).also {
             try {
+                it.direct = tl
                 it.show()
                 it.setStatus("Loading models…")
             } catch (e: Exception) {
                 stopSelf()
             }
         }
-        val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-        h = Native.nativeInit(
-            md.path, File(md, "mt_encoder_int8.onnx").path,
-            File(md, "mt_decoder_int8.onnx").path, File(md, "mt_vocab.json").path, r.sampleRate, cores, this
-        )
-        Native.nativeSetTranslate(h, getSharedPreferences("s", 0).getInt("mode", 0) != 2)
+        val md = ModelStore.dir(this)
+        if (!tl && md != null) {
+            h = Native.nativeInit(
+                File(md, "mt_encoder_int8.onnx").path, File(md, "mt_decoder_int8.onnx").path,
+                File(md, "mt_vocab.json").path, Runtime.getRuntime().availableProcessors().coerceIn(1, 2), this
+            )
+            Native.nativeSetTranslate(h, getSharedPreferences("s", 0).getInt("mode", 0) != 2)
+        }
+        val rate = r.sampleRate
         live = true
+        q.clear()
+        val my = ++gen
+        worker = Thread { sttLoop(rate, my) }.also { it.start() }
         r.startRecording()
         th = Thread {
             val buf = ShortArray(3840)
@@ -113,7 +134,11 @@ class CaptureService : Service(), SubListener {
             while (live) {
                 val k = r.read(buf, 0, buf.size)
                 if (k <= 0) continue
-                Native.nativePush(h, buf, k, 2)
+                if (q.size < 400) {
+                    val m = FloatArray(k / 2)
+                    for (j in m.indices) m[j] = (buf[2 * j] + buf[2 * j + 1]) / 65536f
+                    q.offer(m)
+                }
                 var nz = false
                 for (j in 0 until k) if (buf[j].toInt() != 0) { nz = true; break }
                 if (nz) {
@@ -134,6 +159,57 @@ class CaptureService : Service(), SubListener {
         return START_NOT_STICKY
     }
 
+    private fun sttLoop(rate: Int, my: Int) {
+        var t: Transcriber? = null
+        try {
+            val d = Stt.ensure(this, tl) { }
+            val tr = Transcriber()
+            t = tr
+            tr.loadFromFiles(d.absolutePath, Stt.arch(tl))
+            tr.addListener { ev ->
+                when (ev) {
+                    is TranscriptEvent.LineStarted -> line(ev.line, false)
+                    is TranscriptEvent.LineTextChanged -> line(ev.line, false)
+                    is TranscriptEvent.LineCompleted -> line(ev.line, true)
+                    else -> {}
+                }
+            }
+            tr.start()
+            q.clear()
+            var on = true
+            main.post { island?.setStatus("Listening…") }
+            while (live && my == gen) {
+                if (paused) {
+                    if (on) {
+                        tr.stop()
+                        on = false
+                    }
+                    q.clear()
+                    Thread.sleep(20)
+                    continue
+                }
+                if (!on) {
+                    tr.start()
+                    on = true
+                }
+                val a = q.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                tr.addAudio(a, rate)
+            }
+        } catch (_: InterruptedException) {
+        } catch (e: Throwable) {
+            main.post { island?.setStatus("error: stt ${e.message ?: e.javaClass.simpleName}") }
+        } finally {
+            try { t?.stop() } catch (_: Throwable) {}
+            try { t?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun line(l: TranscriptLine, fin: Boolean) {
+        val x = l.text?.trim().orEmpty()
+        if (x.isEmpty()) return
+        if (tl) onSubtitle(x, x, fin, l.id) else Native.nativeText(h, l.id, x, fin)
+    }
+
     override fun onSubtitle(en: String, fil: String, fin: Boolean, id: Long) {
         main.post { island?.onSub(en, fil, fin, id) }
     }
@@ -152,9 +228,14 @@ class CaptureService : Service(), SubListener {
 
     private fun teardown() {
         live = false
+        gen++
         try { rec?.stop() } catch (_: Exception) {}
         th?.join(500)
         th = null
+        worker?.interrupt()
+        worker?.join(1500)
+        worker = null
+        q.clear()
         try { rec?.release() } catch (_: Exception) {}
         rec = null
         val hh = h
