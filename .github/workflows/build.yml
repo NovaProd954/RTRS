@@ -78,7 +78,7 @@ jobs:
           need ai.moonshine.voice.ModelSpec "stt(java.lang.String, java.lang.Integer, boolean)"
           need ai.moonshine.voice.ModelCache "directoryFor(android.content.Context, ai.moonshine.voice.ModelSpec, java.io.File)"
           need ai.moonshine.voice.AssetDownloader "isModelPresent(java.io.File, ai.moonshine.voice.ModelSpec)"
-          need ai.moonshine.voice.AssetDownloader "ensureModelPresent(java.io.File, ai.moonshine.voice.ModelSpec, ai.moonshine.voice.AssetDownloader$ProgressListener)"
+          need ai.moonshine.voice.AssetDownloader "ensureModelPresent(java.io.File, ai.moonshine.voice.ModelSpec, ai.moonshine.voice.AssetDownloader\$ProgressListener)"
           need ai.moonshine.voice.JNI "MOONSHINE_MODEL_ARCH_MEDIUM_STREAMING"
           need ai.moonshine.voice.JNI "MOONSHINE_MODEL_ARCH_TINY_STREAMING"
           javap -cp "$V" -public 'ai.moonshine.voice.TranscriptEvent$LineCompleted' | grep -q "TranscriptLine line"
